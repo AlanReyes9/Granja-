@@ -1,4 +1,4 @@
-// Lógica del servidor de licencias de Nexus Farmer. Sin dependencias: funciona en Supabase (Deno) y en Node.
+// Lógica del servidor de licencias de Nexus Farmer. Sin dependencias: funciona en Vercel (Node) y en las pruebas.
 // db: { get(serial), update(serial, patch) }  ·  privateKey: clave privada Ed25519 (PKCS8 DER en base64)
 
 const DAY = 24 * 3600 * 1000;

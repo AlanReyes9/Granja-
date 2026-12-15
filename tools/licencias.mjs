@@ -2,7 +2,7 @@
 // Herramienta del vendedor para las licencias de Nexus Farmer. Ver docs/LICENCIAS.md.
 //
 //   node tools/licencias.mjs claves
-//   node tools/licencias.mjs servidor https://<proyecto>.supabase.co/functions/v1/licencias
+//   node tools/licencias.mjs servidor https://<tu-proyecto>.vercel.app/api/licencias
 //   node tools/licencias.mjs crear --cantidad 5 --dias 30 --cliente "Juan" --plan Pro
 //   node tools/licencias.mjs listar [texto]
 //   node tools/licencias.mjs ver NXF-...
@@ -85,27 +85,30 @@ function loadEnv() {
       if (m && !env[m[1]]) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
     }
   }
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
-    die(`Faltan SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY. Ponlos en ${ENV_FILE} (ver docs/LICENCIAS.md).`);
-  }
+  if (!env.DATABASE_URL) die(`Falta DATABASE_URL (la cadena de conexión de Neon). Ponla en ${ENV_FILE} (ver docs/LICENCIAS.md).`);
   return env;
 }
 
-async function db(method, query, body) {
-  const env = loadEnv();
-  const res = await fetch(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/licencias${query}`, {
-    method,
-    headers: {
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      'content-type': 'application/json',
-      prefer: 'return=representation',
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  if (!res.ok) die(`Supabase respondió ${res.status}: ${text}`);
-  return text ? JSON.parse(text) : [];
+/** Consulta a la base de datos de Neon. */
+let sqlClient = null;
+async function q(text, params = []) {
+  if (!sqlClient) {
+    const { neon } = await import('@neondatabase/serverless');
+    sqlClient = neon(loadEnv().DATABASE_URL);
+  }
+  try {
+    return await sqlClient.query(text, params);
+  } catch (e) {
+    die(`Neon respondió: ${e.message}`);
+  }
+}
+
+const getLicense = async (serial) => (await q('select * from licencias where serial = $1', [serial]))[0];
+
+async function patchLicense(serial, patch) {
+  const keys = Object.keys(patch);
+  const sets = keys.map((k, i) => `${k} = $${i + 2}`).join(', ');
+  return (await q(`update licencias set ${sets} where serial = $1 returning *`, [serial, ...keys.map((k) => patch[k])]))[0];
 }
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('es-ES') : '-');
@@ -140,13 +143,13 @@ const commands = {
     console.log(`\nClave privada guardada en: ${PRIV_FILE}`);
     console.log('  GUÁRDALA BIEN Y NO LA COMPARTAS: quien la tenga puede crear licencias.');
     console.log('Clave pública escrita en src/main/licensing/config.js (va dentro de la app; es pública).');
-    console.log('\nPara el servidor en línea, guarda la clave privada como secreto de Supabase:');
-    console.log(`  supabase secrets set LICENSE_PRIVATE_KEY=${priv}\n`);
+    console.log('\nPara el servidor en línea, guarda la clave privada como variable secreta en Vercel:');
+    console.log(`  En Vercel: Settings > Environment Variables > LICENSE_PRIVATE_KEY = (el contenido de ${PRIV_FILE})\n`);
   },
 
   servidor(args) {
     const url = String(args._[1] || '').trim();
-    if (!/^https:\/\//.test(url)) die('Indica la URL https de la función, p. ej. https://abcd.supabase.co/functions/v1/licencias');
+    if (!/^https:\/\//.test(url)) die('Indica la URL https de la función, p. ej. https://nexus-farmer-licencias.vercel.app/api/licencias');
     setConfig('SERVER_URL', url);
     console.log(`Servidor de licencias configurado en src/main/licensing/config.js: ${url}`);
   },
@@ -181,21 +184,24 @@ const commands = {
       days: d.days ?? null,
       expires_at: d.expiresAt ? new Date(d.expiresAt).toISOString() : null,
     }));
-    const created = await db('POST', '', rows);
+    const cols = Object.keys(rows[0]);
+    const params = [];
+    const values = rows.map((r) => `(${cols.map((c) => { params.push(r[c]); return `$${params.length}`; }).join(', ')})`);
+    const created = await q(`insert into licencias (${cols.join(', ')}) values ${values.join(', ')} returning *`, params);
     console.log(`\n${created.length} serial(es) creados:\n`);
     created.forEach(printLicense);
     console.log('');
   },
 
   async listar(args) {
-    const q = args._[1] ? `&or=(serial.ilike.*${encodeURIComponent(args._[1])}*,client.ilike.*${encodeURIComponent(args._[1])}*)` : '';
-    const rows = await db('GET', `?select=*&order=created_at.desc${q}`);
+    const text = args._[1] ? `%${args._[1]}%` : '%';
+    const rows = await q('select * from licencias where serial ilike $1 or client ilike $1 order by created_at desc', [text]);
     if (!rows.length) console.log('No hay seriales.');
     rows.forEach(printLicense);
   },
 
   async ver(args) {
-    const [l] = await db('GET', `?serial=eq.${serialArg(args)}&select=*`);
+    const l = await getLicense(serialArg(args));
     if (!l) die('Ese serial no existe');
     console.log(JSON.stringify(l, null, 2));
   },
@@ -203,7 +209,7 @@ const commands = {
   async renovar(args) {
     const serial = serialArg(args);
     const d = duration(args);
-    const [l] = await db('GET', `?serial=eq.${serial}&select=*`);
+    const l = await getLicense(serial);
     if (!l) die('Ese serial no existe');
     let patch;
     if (d.permanent) patch = { permanent: true };
@@ -213,26 +219,26 @@ const commands = {
       const base = Math.max(Date.now(), l.expires_at ? Date.parse(l.expires_at) : 0);
       patch = { permanent: false, expires_at: new Date(base + d.days * DAY).toISOString() };
     }
-    const [u] = await db('PATCH', `?serial=eq.${serial}`, patch);
+    const u = await patchLicense(serial, patch);
     printLicense(u);
     console.log('El cliente verá la nueva fecha en la próxima revalidación (al abrir la app o en unas horas).');
   },
 
   async liberar(args) {
-    const [u] = await db('PATCH', `?serial=eq.${serialArg(args)}`, { machine_id: null });
+    const u = await patchLicense(serialArg(args), { machine_id: null });
     if (!u) die('Ese serial no existe');
     printLicense(u);
     console.log('El serial queda libre para activarlo en otro equipo; el equipo anterior lo perderá al revalidar.');
   },
 
   async revocar(args) {
-    const [u] = await db('PATCH', `?serial=eq.${serialArg(args)}`, { revoked: true });
+    const u = await patchLicense(serialArg(args), { revoked: true });
     if (!u) die('Ese serial no existe');
     printLicense(u);
   },
 
   async reactivar(args) {
-    const [u] = await db('PATCH', `?serial=eq.${serialArg(args)}`, { revoked: false });
+    const u = await patchLicense(serialArg(args), { revoked: false });
     if (!u) die('Ese serial no existe');
     printLicense(u);
   },

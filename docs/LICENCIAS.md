@@ -27,73 +27,50 @@ node tools/licencias.mjs claves
   - No la compartas: quien la tenga puede activar copias de la app.
 - La **clave pública** se escribe en `src/main/licensing/config.js`.
 
-## 2. Montar el servidor en Supabase (una sola vez)
+## 2. Servidor y panel en Vercel con base de datos Neon (una sola vez)
 
-1. Crea una cuenta y un proyecto en [supabase.com](https://supabase.com). El plan gratuito es suficiente.
-2. En **SQL Editor**, ejecuta en este orden el contenido de:
-   - `supabase/migrations/20261026000000_licencias.sql` (tabla de seriales)
-   - `supabase/migrations/20261027000000_panel_admin.sql` (clientes, administradores y permisos)
-   - `supabase/migrations/20261028000000_sin_anon.sql` (quita los permisos por defecto de la clave pública)
-3. Despliega la función de activación con la [CLI de Supabase](https://supabase.com/docs/guides/cli):
+Todo vive en un único proyecto de Vercel cuya carpeta raíz es `admin/`:
 
-   ```bash
-   supabase login
-   supabase link --project-ref <id-de-tu-proyecto>
-   supabase secrets set LICENSE_PRIVATE_KEY=<contenido de licencias-privado/clave-privada.txt>
-   supabase functions deploy licencias --no-verify-jwt
-   ```
+- `admin/index.html`, `admin.js`: el **panel de licencias** (página web).
+- `admin/api/licencias.js`: el **servidor de activación** al que llama la app (`/api/licencias`).
+- `admin/api/panel.js`: la API del panel (`/api/panel`), con su propio inicio de sesión.
+- Los datos (seriales, clientes y administradores) están en **Neon** (Postgres). Las tablas se crean solas la primera vez.
 
-4. Pon la dirección de la función en la app y súbelo; GitHub Actions compilará el `.exe` con tu configuración:
+1. En Vercel, en el proyecto: **Storage → Create Database → Neon** y conéctala al proyecto (todos los entornos). Eso crea la variable `DATABASE_URL`.
+2. En **Settings → Environment Variables**, añade `LICENSE_PRIVATE_KEY` (tipo *Sensitive*) con el contenido de `licencias-privado/clave-privada.txt`.
+3. Crea tu usuario administrador en Neon (SQL Editor de Neon), con la contraseña cifrada con bcrypt:
 
    ```bash
-   node tools/licencias.mjs servidor https://<id-de-tu-proyecto>.supabase.co/functions/v1/licencias
-   git add src/main/licensing/config.js
-   git commit -m "Configura licencias"
-   git push
+   node -e "import('bcryptjs').then(b=>b.default.hash(process.argv[1],11)).then(console.log)" 'tu-contraseña'
    ```
+
+   ```sql
+   insert into admins (email, password_hash) values ('tu-correo@ejemplo.com', '<el hash que sale arriba>');
+   ```
+
+4. La app ya apunta a `https://nexus-farmer-licencias.vercel.app/api/licencias` (`SERVER_URL` en `src/main/licensing/config.js`). Si usas otra dirección:
+
+   ```bash
+   node tools/licencias.mjs servidor https://<tu-proyecto>.vercel.app/api/licencias
+   ```
+
+> **Versiones antiguas de la app.** Las que se compilaron antes del cambio llaman a la función de Supabase (`supabase/functions/licencias`). Esa función ahora solo **reenvía** las peticiones a Vercel, así que siguen funcionando con los datos de Neon. Cuando todos tus clientes tengan la versión nueva, puedes apagar el proyecto de Supabase.
 
 ## 3. Panel de licencias (página web)
-
-La carpeta `admin/` es una página web estática:
 
 - **Resumen:** totales por estado, seriales que caducan pronto y últimas activaciones.
 - **Seriales:** crear (para un cliente existente o nuevo, en lote), buscar, filtrar, copiar, renovar, liberar equipo, revocar o reactivar, y eliminar los que nunca se activaron.
 - **Clientes:** alta, edición y baja, y sus seriales.
+- **Cambiar contraseña** del administrador (abajo a la izquierda).
 
-### Configurarlo
-
-1. **Crea tu usuario administrador** en Supabase: **Authentication → Users → Add user**, con email y contraseña.
-2. **Dale permiso de administrador** en el **SQL Editor**:
-
-   ```sql
-   insert into public.admins (email) values ('tu-correo@ejemplo.com');
-   ```
-
-   Solo los emails de esa tabla pueden ver o cambiar datos. Cualquier otro usuario ve el panel vacío y no puede modificar nada; lo garantizan las reglas de la base de datos, no la página.
-3. **Recomendado:** en **Authentication → Sign In / Providers → Email**, desactiva *Allow new users to sign up* para que nadie más pueda crear usuarios.
-4. **Edita `admin/config.js`** con los datos de **Project Settings → API**:
-
-   ```js
-   window.NEXUS_ADMIN_CONFIG = {
-     supabaseUrl: 'https://<id-de-tu-proyecto>.supabase.co',
-     anonKey: '<anon public key>',   // nunca la service_role
-   };
-   ```
-
-### Publicarlo
-
-La página tiene que servirse por http(s); no funciona abriendo el archivo con doble clic. Opciones:
-
-- **Vercel o Netlify (gratis):** sube la carpeta `admin/` y tendrás una dirección como `https://nexus-licencias.vercel.app`.
-- **En tu PC:** `npx serve admin` y abre la dirección que te indique.
+Seguridad: solo los emails de la tabla `admins` pueden entrar; la sesión caduca a las 12 horas; tras 5 contraseñas incorrectas se bloquea ese email 15 minutos; los datos solo se leen y cambian desde el servidor, nunca directamente desde la página.
 
 ## 4. Herramienta de línea de comandos (opcional)
 
-Hace lo mismo que el panel desde la terminal. Necesita `licencias-privado/.env` con:
+Hace lo mismo que el panel desde la terminal. Necesita `licencias-privado/.env` con la cadena de conexión de Neon (en Vercel: Storage → tu base → `DATABASE_URL`):
 
 ```
-SUPABASE_URL=https://<id-de-tu-proyecto>.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=<service_role key>
+DATABASE_URL=postgresql://...
 ```
 
 | Comando | Qué hace |

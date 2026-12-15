@@ -1,0 +1,13 @@
+{
+  "name": "nexus-farmer-licencias",
+  "private": true,
+  "description": "Panel y servidor de licencias de Nexus Farmer (Vercel + Neon)",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2",
+    "bcryptjs": "3.0.3"
+  }
+}

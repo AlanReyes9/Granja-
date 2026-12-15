@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { generateKeyPair, signToken, verifyToken } from '../src/main/licensing/token.js';
 import { LicenseManager } from '../src/main/licensing/license.js';
 import { formatMachineId, normalizeMachineId } from '../src/main/licensing/machine.js';
-import { handleRequest } from '../supabase/functions/licencias/core.js';
+import { handleRequest } from '../admin/api/_lib/core.js';
 
 const DAY = 86400000;
 const keys = generateKeyPair();

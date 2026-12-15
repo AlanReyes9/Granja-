@@ -1,8 +1,6 @@
-// Panel de licencias de Nexus Farmer. Página estática que habla con Supabase (Auth + REST).
+// Panel de licencias de Nexus Farmer. Página estática que habla con su propia API (/api/panel, Vercel + Neon).
 // Solo crea seriales en línea: las claves sin conexión no existen en este panel.
 
-const CFG = window.NEXUS_ADMIN_CONFIG || {};
-const BASE = String(CFG.supabaseUrl || '').replace(/\/$/, '');
 const DAY = 86400000;
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford: sin I, L, O ni U
 
@@ -40,40 +38,20 @@ const session = {
   clear() { sessionStorage.removeItem('nexus.admin'); },
 };
 
-async function auth(path, body) {
-  const res = await fetch(`${BASE}/auth/v1/${path}`, {
-    method: 'POST', headers: { apikey: CFG.anonKey, 'content-type': 'application/json' }, body: JSON.stringify(body),
+/** Llamada a la API del panel. Si la sesión caducó, vuelve a la pantalla de entrada. */
+async function api(action, input = {}) {
+  const s = session.get();
+  const res = await fetch('/api/panel', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(s?.token ? { authorization: `Bearer ${s.token}` } : {}) },
+    body: JSON.stringify({ action, ...input }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error_description || data.msg || data.message || 'No se pudo iniciar sesión');
-  return { token: data.access_token, refresh: data.refresh_token, expires: Date.now() + (data.expires_in || 3600) * 1000, email: data.user?.email };
-}
-
-async function accessToken() {
-  let s = session.get();
-  if (!s) throw new Error('Sesión cerrada');
-  if (Date.now() > s.expires - 60000) {
-    s = { ...(await auth('token?grant_type=refresh_token', { refresh_token: s.refresh })), email: s.email };
-    session.set(s);
-  }
-  return s.token;
-}
-
-async function api(method, path, body, prefer) {
-  const res = await fetch(`${BASE}/rest/v1/${path}`, {
-    method,
-    headers: {
-      apikey: CFG.anonKey, authorization: `Bearer ${await accessToken()}`, 'content-type': 'application/json',
-      ...(prefer ? { prefer } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    const err = new Error(data?.message || `Error ${res.status}`);
+    const err = new Error(data.error || `Error ${res.status}`);
     err.status = res.status;
-    err.code = data?.code;
+    err.code = data.code;
+    if (data.code === 'session' && action !== 'login') { session.clear(); renderLogin(err.message); }
     throw err;
   }
   return data;
@@ -83,12 +61,9 @@ async function api(method, path, body, prefer) {
 const data = { licencias: [], clientes: [] };
 
 async function loadAll() {
-  const [lic, cli] = await Promise.all([
-    api('GET', 'licencias?select=*&order=created_at.desc'),
-    api('GET', 'clientes?select=*&order=nombre.asc'),
-  ]);
-  data.licencias = lic;
-  data.clientes = cli;
+  const { licencias, clientes } = await api('list');
+  data.licencias = licencias;
+  data.clientes = clientes;
 }
 
 const clientName = (l) => data.clientes.find((c) => c.id === l.client_id)?.nombre || l.client || '';
@@ -172,7 +147,7 @@ function render() {
         <button data-v="seriales">${icon('key', 18)}Seriales</button>
         <button data-v="clientes">${icon('users', 18)}Clientes</button>
       </nav>
-      <div class="user"><span class="muted">Sesión</span><b>${esc(s?.email)}</b><button class="sm" id="logout">${icon('out', 15)}Cerrar sesión</button></div>
+      <div class="user"><span class="muted">Sesión</span><b>${esc(s?.email)}</b><button class="sm ghost" id="password">${icon('key', 15)}Cambiar contraseña</button><button class="sm" id="logout">${icon('out', 15)}Cerrar sesión</button></div>
     </aside>
     <main><div class="top"><div><h1 id="title"></h1><div class="sub" id="sub"></div></div><div class="toolbar" id="topActions"></div></div>
       <div class="content" id="content"></div></main>
@@ -182,7 +157,8 @@ function render() {
     b.classList.toggle('active', b.dataset.v === view);
     b.onclick = () => { view = b.dataset.v; render(); };
   });
-  $('#logout').onclick = () => { fetch(`${BASE}/auth/v1/logout`, { method: 'POST', headers: { apikey: CFG.anonKey, authorization: `Bearer ${s?.token}` } }).catch(() => {}); session.clear(); start(); };
+  $('#logout').onclick = () => { session.clear(); start(); };
+  $('#password').onclick = cambiarContrasena;
   const refresh = h(`<button class="ghost" title="Recargar datos">${icon('refresh')}Actualizar</button>`);
   refresh.onclick = async () => { await loadAll(); render(); toast('Datos actualizados'); };
   $('#topActions').appendChild(refresh);
@@ -290,8 +266,7 @@ function accionesSerial(anchor, l) {
 }
 
 async function patchSerial(l, patch, msg) {
-  const [u] = await api('PATCH', `licencias?serial=eq.${encodeURIComponent(l.serial)}`, patch, 'return=representation');
-  Object.assign(l, u);
+  Object.assign(l, await api('updateLicencia', { serial: l.serial, patch }));
   toast(msg);
   render();
 }
@@ -332,7 +307,7 @@ async function resolverCliente(b) {
   if (v !== '__nuevo') return v || null;
   const nombre = $('input[name=nuevoCliente]', b).value.trim();
   if (!nombre) throw new Error('Escribe el nombre del nuevo cliente');
-  const [c] = await api('POST', 'clientes', { nombre }, 'return=representation');
+  const c = await api('createCliente', { cliente: { nombre } });
   data.clientes.push(c);
   data.clientes.sort((a, b2) => a.nombre.localeCompare(b2.nombre));
   return c.id;
@@ -360,7 +335,7 @@ function crearSeriales(clienteId) {
     for (let intento = 0; intento < 3 && created.length < n; intento++) {
       try {
         const rows = Array.from({ length: n - created.length }, () => ({ ...base, serial: nuevoSerial() }));
-        created = created.concat(await api('POST', 'licencias', rows, 'return=representation'));
+        created = created.concat(await api('createLicencias', { rows }));
       } catch (e) {
         if (e.code !== '23505') throw e; // 23505: serial repetido (rarísimo) → se generan otros
       }
@@ -435,7 +410,7 @@ function revocar(l) {
 function eliminarSerial(l) {
   modal({ title: 'Eliminar serial', ok: 'Eliminar', danger: true, body: `<p style="margin:0">Se eliminará <b class="mono">${esc(l.serial)}</b>. Solo se pueden eliminar seriales que nunca se han activado.</p>`,
     onOk: async () => {
-      await api('DELETE', `licencias?serial=eq.${encodeURIComponent(l.serial)}&machine_id=is.null`);
+      await api('deleteLicencia', { serial: l.serial });
       data.licencias = data.licencias.filter((x) => x.serial !== l.serial);
       toast('Serial eliminado');
       render();
@@ -486,16 +461,12 @@ function editarCliente(c = null) {
     const v = { nombre: $('input[name=nombre]', b).value.trim(), email: $('input[name=email]', b).value.trim(), telefono: $('input[name=telefono]', b).value.trim(), notas: $('textarea[name=notas]', b).value.trim() };
     if (!v.nombre) throw new Error('El nombre es obligatorio');
     if (c) {
-      const [u] = await api('PATCH', `clientes?id=eq.${c.id}`, v, 'return=representation');
-      Object.assign(c, u);
-      // El nombre del cliente también se guarda en sus seriales (es el que ve la app).
-      if (data.licencias.some((l) => l.client_id === c.id)) {
-        await api('PATCH', `licencias?client_id=eq.${c.id}`, { client: v.nombre });
-        data.licencias.filter((l) => l.client_id === c.id).forEach((l) => { l.client = v.nombre; });
-      }
+      // El servidor también cambia el nombre en sus seriales (es el que ve la app).
+      Object.assign(c, await api('updateCliente', { id: c.id, cliente: v }));
+      data.licencias.filter((l) => l.client_id === c.id).forEach((l) => { l.client = c.nombre; });
       toast('Cliente actualizado');
     } else {
-      const [n] = await api('POST', 'clientes', v, 'return=representation');
+      const n = await api('createCliente', { cliente: v });
       data.clientes.push(n);
       toast('Cliente creado');
     }
@@ -504,12 +475,25 @@ function editarCliente(c = null) {
   } });
 }
 
+function cambiarContrasena() {
+  const body = h(`<div style="display:flex;flex-direction:column;gap:12px">
+    <label class="field">Contraseña actual<input name="actual" type="password" autocomplete="current-password" /></label>
+    <label class="field">Contraseña nueva (mínimo 10 caracteres)<input name="nueva" type="password" autocomplete="new-password" /></label>
+    <label class="field">Repite la nueva<input name="repite" type="password" autocomplete="new-password" /></label></div>`);
+  modal({ title: 'Cambiar contraseña', body, ok: 'Cambiar', onOk: async (b) => {
+    const nueva = $('input[name=nueva]', b).value;
+    if (nueva !== $('input[name=repite]', b).value) throw new Error('Las contraseñas nuevas no coinciden');
+    await api('changePassword', { current: $('input[name=actual]', b).value, next: nueva });
+    toast('Contraseña cambiada');
+  } });
+}
+
 function eliminarCliente(c) {
   const n = data.licencias.filter((l) => l.client_id === c.id).length;
   modal({ title: 'Eliminar cliente', ok: 'Eliminar', danger: true,
     body: `<p style="margin:0">Se eliminará <b>${esc(c.nombre)}</b>.${n ? ` Sus ${n} serial(es) <b>seguirán funcionando</b>, pero quedarán sin cliente asignado.` : ''}</p>`,
     onOk: async () => {
-      await api('DELETE', `clientes?id=eq.${c.id}`);
+      await api('deleteCliente', { id: c.id });
       data.clientes = data.clientes.filter((x) => x.id !== c.id);
       data.licencias.filter((l) => l.client_id === c.id).forEach((l) => { l.client_id = null; });
       toast('Cliente eliminado');
@@ -533,33 +517,19 @@ function renderLogin(error = '') {
     const f = e.target;
     f.querySelector('button').disabled = true;
     try {
-      session.set(await auth('token?grant_type=password', { email: f.email.value.trim(), password: f.password.value }));
+      session.set(await api('login', { email: f.email.value.trim(), password: f.password.value }));
       await start();
     } catch (err) {
-      renderLogin(err.message === 'Invalid login credentials' ? 'Email o contraseña incorrectos' : err.message);
+      renderLogin(err.message);
     }
   };
   $('#app').appendChild(el);
   el.querySelector('input').focus();
 }
 
-function renderSetup() {
-  $('#app').innerHTML = `<div class="login"><div class="setup panel" style="padding:28px">
-    <h1>Configura el panel</h1>
-    <p>Edita <b>admin/config.js</b> con los datos de tu proyecto de Supabase (Project Settings → API):</p>
-    <pre>window.NEXUS_ADMIN_CONFIG = {
-  supabaseUrl: 'https://xxxx.supabase.co',
-  anonKey: 'eyJ...',   // la clave "anon public", nunca la service_role
-};</pre>
-    <p class="muted">Los pasos completos están en docs/LICENCIAS.md.</p></div></div>`;
-}
-
 async function start() {
-  if (!BASE || !CFG.anonKey) return renderSetup();
   if (!session.get()) return renderLogin();
   try {
-    const admins = await api('GET', 'admins?select=email');
-    if (!admins.length) { session.clear(); return renderLogin('Tu usuario no tiene permiso de administrador'); }
     await loadAll();
     render();
   } catch (e) {

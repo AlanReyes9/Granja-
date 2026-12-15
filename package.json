@@ -24,6 +24,8 @@
     "usb": "^2.16.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@neondatabase/serverless": "^1.2.2",
     "electron": "^38.8.6",
     "electron-builder": "^26.18.0"
   },
