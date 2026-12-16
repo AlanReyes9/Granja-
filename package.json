@@ -26,6 +26,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@neondatabase/serverless": "^1.2.2",
+    "bcryptjs": "3.0.3",
     "electron": "^38.8.6",
     "electron-builder": "^26.18.0"
   },
