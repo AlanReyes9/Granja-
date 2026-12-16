@@ -249,6 +249,12 @@ export class Engine extends EventEmitter {
         log(`Toque en ${at.x},${at.y} (pantalla ${size.width}×${size.height})`);
         return 0;
       }
+      case 'double_tap': {
+        const [x, y] = await A.resolvePoint(device, p.x, p.y);
+        const at = await A.doubleTap(device, x, y, num(p.interval, 100), num(p.jitter, 0));
+        log(`Doble toque en ${at.x},${at.y}`);
+        return 0;
+      }
       case 'long_press': {
         const [x, y] = await A.resolvePoint(device, p.x, p.y);
         await device.shell(`input swipe ${x} ${y} ${x} ${y} ${num(p.ms, 800)}`);

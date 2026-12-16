@@ -72,6 +72,24 @@ export function inputErrorText(out) {
 }
 
 /**
+ * Doble toque rápido. Cada "input tap" arranca un proceso en el teléfono (0,2-0,5 s), así que dos
+ * seguidos llegarían demasiado separados para contar como doble toque: el primero se lanza en segundo
+ * plano y el segundo sale "interval" ms después, los dos en una sola orden.
+ */
+export async function doubleTap(device, x, y, interval = 100, jitter = 0) {
+  const j = (v) => (v ? randInt(-v, v) : 0);
+  x += j(jitter); y += j(jitter);
+  const size = device.getScreenSize ? await device.getScreenSize().catch(() => null) : null;
+  const clamp = (v, max) => (max ? Math.min(max - 1, Math.max(0, v)) : Math.max(0, v));
+  const p1 = [clamp(x, size?.width), clamp(y, size?.height)];
+  const p2 = [clamp(x + j(2), size?.width), clamp(y + j(2), size?.height)];
+  const secs = (Math.min(400, Math.max(30, Number(interval) || 100)) / 1000).toFixed(3);
+  const out = String(await device.shell(`input tap ${p1.join(' ')} & sleep ${secs}; input tap ${p2.join(' ')}; wait`) ?? '').trim();
+  if (/exception|error|permission|denied/i.test(out)) throw new Error(`Android rechazó el toque: ${inputErrorText(out)}`);
+  return { x: p1[0], y: p1[1] };
+}
+
+/**
  * Comando de toque. En Android 7 y anteriores "input tap" pulsa y suelta en el mismo instante y muchas
  * apps lo ignoran: allí se hace una pulsación corta de verdad (un "swipe" quieto de ~0,1 s).
  */

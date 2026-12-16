@@ -75,3 +75,17 @@ test('si Android rechaza el toque (permiso INJECT_EVENTS) se avisa con la soluci
     shell: async () => 'java.lang.SecurityException: Injecting to another application requires INJECT_EVENTS permission\n\tat android.os.Parcel' };
   await assert.rejects(tap(d, 10, 10), /Depuración USB \(ajustes de seguridad\)/);
 });
+
+test('bloque Doble toque: dos toques en una sola orden, el segundo tras la pausa', async () => {
+  const { Engine } = await import('../src/main/automation/engine.js');
+  const { buildGraph } = await import('../src/renderer/templates.js');
+  const cmds = [];
+  const device = { getScreenSize: async () => ({ width: 1000, height: 2000 }), shell: async (c) => { cmds.push(c); return ''; } };
+  const data = { deviceMeta: {}, history: [], tables: [] };
+  const engine = new Engine({ devices: { get: () => device }, store: { get: (k) => data[k], set: (k, v) => { data[k] = v; } }, notifier: { send: async () => {} }, screenshotsDir: '/tmp' });
+  const graph = buildGraph([{ type: 'start', x: 0, y: 0 }, { type: 'double_tap', params: { x: '50%', y: '25%', interval: 120, jitter: 0 }, x: 0, y: 0 }], [[0, 0, 1]]);
+  const id = engine.start({ id: 'w', name: 't', graph }, ['S1']);
+  await new Promise((r) => { const c = () => (engine.listRuns().find((x) => x.id === id).status !== 'running' ? r() : setTimeout(c, 5)); c(); });
+  assert.equal(engine.listRuns().find((x) => x.id === id).devices.S1.status, 'ok');
+  assert.match(cmds.at(-1), /^input tap 500 500 & sleep 0\.120; input tap (49[89]|50[012]) (49[89]|50[012]); wait$/);
+});

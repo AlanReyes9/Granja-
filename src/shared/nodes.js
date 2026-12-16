@@ -48,6 +48,9 @@ export const NODE_TYPES = [
   // ---------- Interacción ----------
   { type: 'tap', label: 'Tocar', category: 'input', icon: 'pointer', outputs: ['siguiente'],
     params: [t('x', 'X (px o %)', '50%'), t('y', 'Y (px o %)', '50%'), n('jitter', 'Variación humana px', 6)] },
+  { type: 'double_tap', label: 'Doble toque', category: 'input', icon: 'pointer', outputs: ['siguiente'],
+    params: [t('x', 'X (px o %)', '50%'), t('y', 'Y (px o %)', '50%'), n('interval', 'Pausa entre toques ms', 100), n('jitter', 'Variación humana px', 4)],
+    help: 'Dos toques rápidos en el mismo punto (como el doble toque de Android). Para encender o apagar la pantalla con más seguridad usa también el bloque Tecla con WAKEUP, SLEEP o POWER.' },
   { type: 'long_press', label: 'Mantener pulsado', category: 'input', icon: 'hand', outputs: ['siguiente'],
     params: [t('x', 'X (px o %)', '50%'), t('y', 'Y (px o %)', '50%'), n('ms', 'Duración ms', 800)] },
   { type: 'swipe', label: 'Deslizar', category: 'input', icon: 'move', outputs: ['siguiente'],
