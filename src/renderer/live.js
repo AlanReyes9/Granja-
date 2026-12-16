@@ -149,6 +149,15 @@ export function isLive(serial, ms = 4000) {
   return !!s && Date.now() - s.lastFrame < ms;
 }
 
+/**
+ * Tamaño del vídeo de un teléfono si se está viendo en vivo (entonces se puede controlar al instante
+ * por el canal de scrcpy); si no, null.
+ */
+export function liveSize(serial) {
+  const s = streams.get(serial);
+  return s && s.size && isLive(serial, 2500) ? s.size : null;
+}
+
 /** Empieza a aceptar el vídeo de un teléfono (justo antes de pedirlo). */
 export function enableStream(serial) {
   entry(serial).enabled = true;

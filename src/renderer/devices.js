@@ -1,7 +1,7 @@
 // Vista de dispositivos: cuadrícula en vivo, control táctil (individual o sincronizado) y acciones masivas.
 import { state, api, $, $$, esc, h, call, toast, modal, showResults, deviceName, icon, switchView } from './core.js';
 import { openAssignModal } from './proxies.js';
-import { attachCanvas, enableStream, isLive, liveSupported, onLiveEvent, resetStream } from './live.js';
+import { attachCanvas, enableStream, isLive, liveSize, liveSupported, onLiveEvent, resetStream } from './live.js';
 
 const cards = new Map(); // serial -> elemento
 const visible = new Set();
@@ -244,13 +244,48 @@ function targets(serial) {
   return [...new Set([serial, ...selectedSerials()])];
 }
 
+/** Toque en tiempo real por el canal de scrcpy (x, y de 0 a 1). Devuelve false si ese teléfono no está en vivo. */
+function liveTouch(serial, action, p) {
+  const sz = liveSize(serial);
+  if (!sz || !api.touch) return false;
+  api.touch(serial, action, p.x * sz.width, p.y * sz.height, sz.width, sz.height);
+  return true;
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /**
- * Toques sobre una pantalla. Con onDouble, el toque simple se retrasa un instante para poder
- * distinguir el doble clic (que abre la vista grande) y no enviar dos toques al teléfono.
+ * Toque o deslizamiento completo: por el canal en vivo en los teléfonos que se están viendo (al
+ * instante) y con adb en el resto.
+ */
+async function gesture(serials, a, b, dur) {
+  const slow = serials.filter((s) => !liveSize(s));
+  const fast = serials.filter((s) => liveSize(s));
+  const isTap = !b;
+  await Promise.all([
+    ...fast.map(async (s) => {
+      liveTouch(s, 0, a);
+      if (isTap) { await wait(40); liveTouch(s, 1, a); return; }
+      const steps = Math.max(2, Math.round(dur / 16));
+      for (let i = 1; i <= steps; i++) {
+        await wait(dur / steps);
+        liveTouch(s, 2, { x: a.x + ((b.x - a.x) * i) / steps, y: a.y + ((b.y - a.y) * i) / steps });
+      }
+      liveTouch(s, 1, b);
+    }),
+    slow.length ? (isTap ? call('tap', slow, a.x, a.y) : call('swipe', slow, a.x, a.y, b.x, b.y, dur)) : null,
+  ]);
+}
+
+/**
+ * Toques sobre una pantalla. En la vista grande (sin onDouble) el teléfono sigue al ratón en tiempo
+ * real: pulsar, arrastrar y soltar llegan al momento. Con onDouble (tarjetas), el toque simple se
+ * retrasa un instante para distinguir el doble clic (que abre la vista grande).
  */
 function bindTouch(screen, serial, { onDouble, live = () => refreshShot(serial, true) } = {}) {
   let start = null;
   let pendingTap = null;
+  let held = null; // teléfonos que están recibiendo el toque en vivo (pulsado)
   const pos = (e) => {
     const img = screen.querySelector('img');
     const canvas = screen.querySelector('canvas.live');
@@ -268,39 +303,66 @@ function bindTouch(screen, serial, { onDouble, live = () => refreshShot(serial, 
     el.style.left = `${p.cx}px`; el.style.top = `${p.cy}px`;
     screen.appendChild(el); setTimeout(() => el.remove(), 450);
   };
-  screen.addEventListener('mousedown', (e) => { if (e.button === 0) start = { ...pos(e), t: Date.now() }; });
-  screen.addEventListener('mouseup', async (e) => {
+  // Arrastre en vivo: los movimientos se mandan como mucho una vez por fotograma de pantalla.
+  let movePending = null;
+  const onMove = (e) => {
+    if (!held) return;
+    const first = !movePending;
+    movePending = pos(e);
+    if (first) requestAnimationFrame(() => { const p = movePending; movePending = null; if (held && p) held.forEach((s) => liveTouch(s, 2, p)); });
+  };
+  const onUp = (e) => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
     if (e.button !== 0 || !start) return;
-    const end = pos(e);
+    finish(pos(e));
+  };
+  screen.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    start = { ...pos(e), t: Date.now() };
+    // Vista grande: el dedo baja ya en los teléfonos que se están viendo en vivo.
+    if (!onDouble) {
+      held = targets(serial).filter((s) => liveTouch(s, 0, start));
+      if (!held.length) held = null;
+    }
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+  async function finish(end) {
     const dist = Math.hypot(end.x - start.x, end.y - start.y);
     const dur = Math.min(2000, Math.max(120, Date.now() - start.t));
     const s0 = start; start = null;
+    const done = held || [];
+    held = null;
+    done.forEach((s) => liveTouch(s, 1, end));
+    const rest = targets(serial).filter((s) => !done.includes(s));
+    if (!rest.length) return;
     if (dist >= 0.02) {
       ripple(end);
-      await call('swipe', targets(serial), s0.x, s0.y, end.x, end.y, dur);
+      await gesture(rest, s0, end, dur);
     } else if (dur > 600) {
       ripple(end);
-      await call('swipe', targets(serial), s0.x, s0.y, s0.x, s0.y, dur);
+      await gesture(rest, s0, { x: s0.x, y: s0.y }, dur);
     } else if (onDouble) {
       if (pendingTap) { clearTimeout(pendingTap); pendingTap = null; onDouble(); return; }
       pendingTap = setTimeout(async () => {
         pendingTap = null;
         ripple(end);
-        await call('tap', targets(serial), s0.x, s0.y);
-        setTimeout(live, 350);
+        await gesture(rest, s0);
+        if (!isLive(serial)) setTimeout(live, 350);
       }, 260);
       return;
     } else {
       ripple(end);
-      await call('tap', targets(serial), s0.x, s0.y);
+      await gesture(rest, s0);
     }
-    setTimeout(live, 350);
-  });
+    if (!isLive(serial)) setTimeout(live, 350);
+  }
   screen.addEventListener('contextmenu', (e) => { e.preventDefault(); call('key', targets(serial), 4); });
   screen.addEventListener('wheel', (e) => {
     e.preventDefault();
     const down = e.deltaY > 0;
-    call('swipe', targets(serial), 0.5, down ? 0.7 : 0.3, 0.5, down ? 0.3 : 0.7, 250);
+    gesture(targets(serial), { x: 0.5, y: down ? 0.7 : 0.3 }, { x: 0.5, y: down ? 0.3 : 0.7 }, 250);
   }, { passive: false });
 }
 

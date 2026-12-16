@@ -89,7 +89,12 @@ let servicesRunning = false;
 const alerted = new Set();
 
 let win;
-const emit = (type, payload) => win?.webContents.send('event', { type, payload });
+/** Envía a la ventana solo si sigue abierta (al cerrar la app aún llegan avisos del vídeo y de los teléfonos). */
+function send(channel, msg) {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  win.webContents.send(channel, msg);
+}
+const emit = (type, payload) => send('event', { type, payload });
 const toast = (message, level = 'info') => emit('toast', { message, level });
 
 function createWindow() {
@@ -143,9 +148,13 @@ const aiProvider = () => (store.get('aiProvider') === 'gemini' ? 'gemini' : 'cla
 
 // Vídeo en tiempo real: los paquetes H.264 van por un canal propio (sin pasar por el de eventos).
 const streamer = new ScreenStreamer({ adb });
-streamer.on('packet', (serial, p) => win?.webContents.send('stream', { serial, config: p.config, key: p.key, pts: p.pts, data: p.data }));
+streamer.on('packet', (serial, p) => send('stream', { serial, config: p.config, key: p.key, pts: p.pts, data: p.data }));
 streamer.on('meta', (serial, meta) => emit('streamMeta', { serial, ...meta }));
 streamer.on('state', (serial, stateName, message) => emit('streamState', { serial, state: stateName, message: message || '' }));
+// Toques en tiempo real desde la vista del teléfono (pulsar, mover, soltar): sin esperar respuesta.
+ipcMain.on('touch', (_e, serial, action, x, y, width, height) => {
+  if (servicesRunning) streamer.touch(String(serial), action | 0, +x, +y, width | 0, height | 0);
+});
 
 devices.on('changed', (list) => emit('devices', list));
 devices.on('connected', (serial) => {
@@ -283,7 +292,8 @@ const handlers = {
     const a = await pctToPx(d, x1, y1); const b = await pctToPx(d, x2, y2);
     return d.shell(`input swipe ${a.join(' ')} ${b.join(' ')} ${ms}`);
   }),
-  key: (serials, code) => forEachSerial(serials, (d) => d.shell(`input keyevent ${code}`)),
+  // Con el vídeo en marcha la tecla va por el canal de control (al instante); si no, con adb.
+  key: (serials, code) => forEachSerial(serials, (d) => (streamer.key(d.serial, Number(code)) ? 'ok' : d.shell(`input keyevent ${code}`))),
   text: async (serials, text) => {
     const { typeText } = await import('./automation/actions.js');
     return forEachSerial(serials, (d) => typeText(d, text, false));

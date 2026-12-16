@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('nexus', {
     ipcRenderer.on('stream', fn);
     return () => ipcRenderer.removeListener('stream', fn);
   },
+  // Toque en tiempo real (0 pulsar, 1 soltar, 2 mover) en píxeles del vídeo del teléfono.
+  touch: (serial, action, x, y, width, height) => ipcRenderer.send('touch', serial, action, x, y, width, height),
   // Ruta real de un archivo arrastrado a la ventana.
   pathForFile: (file) => webUtils.getPathForFile(file),
 });
