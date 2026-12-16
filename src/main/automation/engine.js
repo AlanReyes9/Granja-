@@ -241,6 +241,10 @@ export class Engine extends EventEmitter {
 
       case 'tap': {
         const [x, y] = await A.resolvePoint(device, p.x, p.y);
+        const size = await device.getScreenSize();
+        if (x < 0 || y < 0 || x >= size.width || y >= size.height) {
+          log(`El punto ${x},${y} queda fuera de la pantalla de este teléfono (${size.width}×${size.height}): se toca en el borde. Usa % para que sirva en cualquier teléfono.`, 'warn');
+        }
         await A.tap(device, x, y, num(p.jitter, 0));
         return 0;
       }

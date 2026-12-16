@@ -47,7 +47,20 @@ export async function resolvePoint(device, x, y) {
 
 export async function tap(device, x, y, jitter = 0) {
   const j = () => (jitter ? randInt(-jitter, jitter) : 0);
-  await device.shell(`input tap ${x + j()} ${y + j()}`);
+  x += j(); y += j();
+  // Dentro de la pantalla: un toque fuera de ella no hace nada (p. ej. la variación en un borde).
+  const size = device.getScreenSize ? await device.getScreenSize().catch(() => null) : null;
+  if (size) { x = Math.min(size.width - 1, Math.max(0, x)); y = Math.min(size.height - 1, Math.max(0, y)); }
+  await device.shell(await tapCommand(device, x, y));
+}
+
+/**
+ * Comando de toque. En Android 7 y anteriores "input tap" pulsa y suelta en el mismo instante y muchas
+ * apps lo ignoran: allí se hace una pulsación corta de verdad (un "swipe" quieto de ~0,1 s).
+ */
+export async function tapCommand(device, x, y) {
+  const sdk = device.sdk ? await device.sdk().catch(() => 0) : 0;
+  return sdk && sdk <= 25 ? `input swipe ${x} ${y} ${x} ${y} ${randInt(80, 130)}` : `input tap ${x} ${y}`;
 }
 
 /**

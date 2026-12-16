@@ -71,6 +71,12 @@ export class Device {
     return { width: w, height: h, data: buf.subarray(header >= 12 ? header : 12) };
   }
 
+  /** Nivel de API de Android (25 = Android 7.1), 0 si no se sabe. */
+  async sdk() {
+    if (this.sdkLevel == null) this.sdkLevel = Number.parseInt(await this.shell('getprop ro.build.version.sdk', { timeout: 10000 }), 10) || 0;
+    return this.sdkLevel;
+  }
+
   async getScreenSize() {
     if (this.screenSize) return this.screenSize;
     const out = await this.shell('wm size');

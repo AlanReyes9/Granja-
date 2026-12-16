@@ -57,3 +57,14 @@ test('canal de control atascado (los toques se acumulan): se da por muerto y se 
   clearTimeout(st.retryTimer);
   st.closed = true;
 });
+
+test('Android 7 o anterior: el toque es una pulsación corta (swipe quieto) y nunca fuera de la pantalla', async () => {
+  const { tap, tapCommand } = await import('../src/main/automation/actions.js');
+  const cmds = [];
+  const old = { sdk: async () => 24, getScreenSize: async () => ({ width: 720, height: 1280 }), shell: async (c) => { cmds.push(c); return ''; } };
+  await tap(old, 900, 100);
+  assert.match(cmds[0], /^input swipe 719 100 719 100 (8\d|9\d|1[0-2]\d|130)$/);
+  const nuevo = { sdk: async () => 30 };
+  assert.equal(await tapCommand(nuevo, 5, 6), 'input tap 5 6');
+  assert.equal(await tapCommand({}, 5, 6), 'input tap 5 6');
+});

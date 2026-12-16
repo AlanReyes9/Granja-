@@ -1,3 +1,5 @@
+import { tapCommand } from './automation/actions.js';
+
 // Toques en tiempo real desde la vista del teléfono (pulsar, mover, soltar). Van por el canal de control
 // del vídeo; si ese canal no está o se cae a mitad del gesto, el gesto completo se repite con adb para
 // que el toque nunca se pierda.
@@ -39,7 +41,7 @@ export class TouchRouter {
     const px = (v) => Math.round((v * sw) / g.width);
     const py = (v) => Math.round((v * sh) / g.height);
     const moved = Math.hypot(g.x - g.x0, g.y - g.y0) > Math.min(g.width, g.height) * 0.02;
-    if (!moved) return device.shell(`input tap ${px(g.x0)} ${py(g.y0)}`);
+    if (!moved) return device.shell(await tapCommand(device, px(g.x0), py(g.y0)));
     const ms = Math.min(2000, Math.max(100, this.now() - g.t0));
     return device.shell(`input swipe ${px(g.x0)} ${py(g.y0)} ${px(g.x)} ${py(g.y)} ${ms}`);
   }

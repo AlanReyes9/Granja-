@@ -24,6 +24,7 @@ import { AiTestRun, AI_MODEL, reportHtml, makeProvider } from './ai/tester.js';
 import { GEMINI_MODEL, listGeminiModels, providerErrorText } from './ai/providers.js';
 import { upgradeWorkflows } from './flowUpgrades.js';
 import { TouchRouter } from './touchRouter.js';
+import { tapCommand } from './automation/actions.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -295,7 +296,7 @@ const handlers = {
     return file;
   },
   details: async (serial) => (health[serial] = { ...(await devices.get(serial).details()), updatedAt: Date.now() }),
-  tap: (serials, xp, yp) => forEachSerial(serials, async (d) => d.shell(`input tap ${(await pctToPx(d, xp, yp)).join(' ')}`)),
+  tap: (serials, xp, yp) => forEachSerial(serials, async (d) => d.shell(await tapCommand(d, ...(await pctToPx(d, xp, yp))))),
   swipe: (serials, x1, y1, x2, y2, ms = 300) => forEachSerial(serials, async (d) => {
     const a = await pctToPx(d, x1, y1); const b = await pctToPx(d, x2, y2);
     return d.shell(`input swipe ${a.join(' ')} ${b.join(' ')} ${ms}`);
