@@ -245,7 +245,8 @@ export class Engine extends EventEmitter {
         if (x < 0 || y < 0 || x >= size.width || y >= size.height) {
           log(`El punto ${x},${y} queda fuera de la pantalla de este teléfono (${size.width}×${size.height}): se toca en el borde. Usa % para que sirva en cualquier teléfono.`, 'warn');
         }
-        await A.tap(device, x, y, num(p.jitter, 0));
+        const at = await A.tap(device, x, y, num(p.jitter, 0));
+        log(`Toque en ${at.x},${at.y} (pantalla ${size.width}×${size.height})`);
         return 0;
       }
       case 'long_press': {

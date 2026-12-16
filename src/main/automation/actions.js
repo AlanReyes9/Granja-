@@ -56,7 +56,19 @@ export async function tap(device, x, y, jitter = 0) {
   // Dentro de la pantalla: un toque fuera de ella no hace nada (p. ej. la variación en un borde).
   const size = device.getScreenSize ? await device.getScreenSize().catch(() => null) : null;
   if (size) { x = Math.min(size.width - 1, Math.max(0, x)); y = Math.min(size.height - 1, Math.max(0, y)); }
-  await device.shell(await tapCommand(device, x, y));
+  const out = String(await device.shell(await tapCommand(device, x, y)) ?? '').trim();
+  // "input" no falla con código de error cuando Android rechaza el toque: solo lo escribe.
+  if (/exception|error|permission|denied|not found|unknown/i.test(out)) throw new Error(`Android rechazó el toque: ${inputErrorText(out)}`);
+  return { x, y };
+}
+
+/** Explica los rechazos de "input" más comunes. */
+export function inputErrorText(out) {
+  const line = out.split('\n').find((l) => /exception|error|permission|denied/i.test(l)) || out.split('\n')[0];
+  if (/INJECT_EVENTS|SecurityException/i.test(out)) {
+    return `${line.trim()}. Este teléfono no deja tocar por ADB: en Opciones de desarrollador activa "Depuración USB (ajustes de seguridad)" (Xiaomi/Redmi/POCO) o "Desactivar supervisión de permisos" (Oppo/Realme/OnePlus) y reinicia el teléfono.`;
+  }
+  return line.trim();
 }
 
 /**

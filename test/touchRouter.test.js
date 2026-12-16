@@ -68,3 +68,10 @@ test('Android 7 o anterior: el toque es una pulsación corta (swipe quieto) y nu
   assert.equal(await tapCommand(nuevo, 5, 6), 'input tap 5 6');
   assert.equal(await tapCommand({}, 5, 6), 'input tap 5 6');
 });
+
+test('si Android rechaza el toque (permiso INJECT_EVENTS) se avisa con la solución', async () => {
+  const { tap } = await import('../src/main/automation/actions.js');
+  const d = { sdk: async () => 30, getScreenSize: async () => ({ width: 720, height: 1280 }),
+    shell: async () => 'java.lang.SecurityException: Injecting to another application requires INJECT_EVENTS permission\n\tat android.os.Parcel' };
+  await assert.rejects(tap(d, 10, 10), /Depuración USB \(ajustes de seguridad\)/);
+});
