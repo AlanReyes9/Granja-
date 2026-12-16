@@ -22,6 +22,7 @@ import { ScreenStreamer } from './stream.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { AiTestRun, AI_MODEL, reportHtml, makeProvider } from './ai/tester.js';
 import { GEMINI_MODEL, listGeminiModels, providerErrorText } from './ai/providers.js';
+import { upgradeWorkflows } from './flowUpgrades.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -32,6 +33,11 @@ app.commandLine.appendSwitch('lang', 'es-ES');
 const userData = app.getPath('userData');
 migrateFromOldName(userData);
 const store = new Store(userData);
+{
+  // Flujos creados con plantillas antiguas: XPath ampliados para la app en español y en inglés.
+  const wfs = store.get('workflows');
+  if (upgradeWorkflows(wfs)) store.set('workflows', wfs);
+}
 
 /**
  * La app se llamaba "Granja Farm Manager" y Windows guardaba sus datos en otra carpeta. La primera vez

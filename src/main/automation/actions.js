@@ -77,14 +77,25 @@ export function escapeInputText(text) {
   return String(text).replace(/ /g, '%s');
 }
 
+/** Quita acentos y diacríticos y descarta lo que no sea ASCII imprimible (emojis…). */
+export function asciiFold(text) {
+  return String(text).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[ßẞ]/g, 'ss').replace(/[^\x20-\x7e]/g, '').replace(/ {2,}/g, ' ');
+}
+
 export async function typeText(device, text, humanize, signal) {
   const ascii = /^[\x20-\x7e]*$/.test(text);
   if (!ascii) {
-    // Texto con acentos/emojis: requiere ADBKeyBoard instalado y activo.
-    const b64 = Buffer.from(text, 'utf8').toString('base64');
-    const out = await device.shell(`am broadcast -a ADB_INPUT_B64 --es msg ${b64}`);
-    if (/result=0/.test(out) || /Broadcast completed/.test(out)) return;
-    throw new Error('Para escribir texto no ASCII instala y activa ADBKeyBoard en el dispositivo');
+    // Texto con acentos/emojis: tal cual solo con ADBKeyBoard como teclado activo.
+    const ime = String(await device.shell('settings get secure default_input_method').catch(() => ''));
+    if (ime.includes('com.android.adbkeyboard')) {
+      const b64 = Buffer.from(text, 'utf8').toString('base64');
+      await device.shell(`am broadcast -a ADB_INPUT_B64 --es msg ${b64}`);
+      return;
+    }
+    // Sin ADBKeyBoard: se escribe sin acentos (búsqueda → busqueda, ñ → n), que para buscar basta.
+    const plain = asciiFold(text);
+    if (!plain.trim()) throw new Error('Para escribir este texto (emojis u otros alfabetos) instala y activa ADBKeyBoard en el dispositivo');
+    return typeText(device, plain, humanize, signal);
   }
   if (!humanize) {
     await device.shell(`input text ${shellQuote(escapeInputText(text))}`);

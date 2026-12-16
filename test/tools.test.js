@@ -43,6 +43,7 @@ class IgPhone {
     if (cmd.startsWith('am start -n')) { this.screen = 'feed'; return ''; }
     if (cmd.startsWith('input keyevent 123')) { this.text = ''; return ''; }
     if (cmd === 'input keyevent 4') { if (this.screen === 'campo') this.screen = 'editar'; return ''; }
+    if (cmd === 'settings get secure default_input_method') return 'com.android.adbkeyboard/.AdbIME';
     const b64 = cmd.match(/^am broadcast -a ADB_INPUT_B64 --es msg (\S+)$/);
     if (b64) { if (this.screen === 'campo') this.text += Buffer.from(b64[1], 'base64').toString('utf8'); return 'Broadcast completed: result=0'; }
     const txt = cmd.match(/^input text '(.*)'$/s);

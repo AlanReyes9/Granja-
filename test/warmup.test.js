@@ -31,6 +31,7 @@ class WarmPhone {
     if (/^am start -n com\.zhiliaoapp\.musically/.test(cmd)) { this.app = 'tt'; this.screen = 'home'; this.opened.push('tiktok'); return ''; }
     const yt = cmd.match(/^am start -a android\.intent\.action\.VIEW -d '(https:\/\/www\.youtube\.com\/results\?search_query=[^']+)' -p com\.google\.android\.youtube$/);
     if (yt) { this.app = 'yt'; this.screen = 'results'; this.opened.push('youtube'); this.searched.push(decodeURIComponent(yt[1].split('=')[1])); return ''; }
+    if (cmd === 'settings get secure default_input_method') return 'com.android.adbkeyboard/.AdbIME';
     const b64 = cmd.match(/^am broadcast -a ADB_INPUT_B64 --es msg (\S+)$/);
     if (b64) { this.typed += Buffer.from(b64[1], 'base64').toString('utf8'); return 'Broadcast completed: result=0'; }
     const txt = cmd.match(/^input text '(.*)'$/s);

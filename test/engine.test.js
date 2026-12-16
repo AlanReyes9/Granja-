@@ -189,3 +189,44 @@ test('motor: rechaza flujos sin inicio', () => {
   const { engine } = makeEngine(new FakeDevice());
   assert.throws(() => engine.start({ name: 'x', graph: buildGraph([{ type: 'log', x: 0, y: 0 }], []) }, ['S1']), /Inicio/);
 });
+
+test('pantalla ilegible (vídeo reproduciéndose): tap_xpath sale por "no encontrado" en vez de cortar el flujo', async () => {
+  const device = new FakeDevice();
+  device.ui = 'ERROR: could not get idle state.';
+  const { engine } = makeEngine(device);
+  const graph = buildGraph([
+    { type: 'start', x: 0, y: 0 },
+    { type: 'tap_xpath', params: { xpath: '//*[@text="Vídeos"]', timeout: 0 }, x: 0, y: 0 },
+    { type: 'log', params: { message: 'sigue' }, x: 0, y: 0 },
+  ], [[0, 0, 1], [1, 1, 2]]);
+  const { run, logs } = await runToEnd(engine, { id: 'w', name: 't', graph });
+  assert.equal(run.devices.S1.status, 'ok');
+  assert.ok(logs.some((l) => l.message === 'sigue'));
+  assert.ok(logs.some((l) => l.level === 'warn' && /no encontrado/.test(l.message)));
+});
+
+test('texto con acentos sin ADBKeyBoard: se escribe sin acentos', async () => {
+  const { typeText, asciiFold } = await import('../src/main/automation/actions.js');
+  assert.equal(asciiFold('Recetas fáciles ñandú Über 🎉'), 'Recetas faciles nandu Uber ');
+  const device = new FakeDevice();
+  await typeText(device, 'pájaros', false);
+  assert.ok(device.cmds.includes("input text 'pajaros'"));
+  assert.ok(!device.cmds.some((c) => c.startsWith('am broadcast')));
+  await assert.rejects(typeText(device, '🎉', false), /ADBKeyBoard/);
+});
+
+test('flujos guardados con XPath antiguos se amplían; los cambiados a mano se respetan', async () => {
+  const { upgradeWorkflows, XPATH_UPGRADES } = await import('../src/main/flowUpgrades.js');
+  const tiktok = TEMPLATES.find((t) => t.name === 'Calentar: TikTok').build();
+  const values = Object.values(tiktok.drawflow.Home.data).filter((n) => n.name === 'set_var').map((n) => n.data.value);
+  // Los valores nuevos de la tabla son los que ponen las plantillas actuales.
+  assert.ok(values.includes(XPATH_UPGRADES[0][1]) && values.includes(XPATH_UPGRADES[1][1]));
+  const old = { graph: { drawflow: { Home: { data: {
+    1: { name: 'set_var', data: { name: 'xp_buscar', value: XPATH_UPGRADES[0][0] } },
+    2: { name: 'set_var', data: { name: 'xp_pestana', value: '//*[@text="Mío"]' } },
+  } } } } };
+  assert.equal(upgradeWorkflows([old]), true);
+  assert.equal(old.graph.drawflow.Home.data[1].data.value, XPATH_UPGRADES[0][1]);
+  assert.equal(old.graph.drawflow.Home.data[2].data.value, '//*[@text="Mío"]');
+  assert.equal(upgradeWorkflows([old]), false);
+});

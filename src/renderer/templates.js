@@ -297,7 +297,7 @@ function publishFlow({ pkg, xpAntes = '', xpSiguiente, xpDescripcion, xpPublicar
 export const PUBLISH_PLATFORMS = [
   { key: 'tiktok', name: 'Publicar clip: TikTok', pkg: 'com.zhiliaoapp.musically',
     description: 'Comparte {clip} con TikTok, pulsa Siguiente, escribe {descripcion} y pulsa Publicar. Para usarlo desde Publicaciones.',
-    xp: { xpSiguiente: anyText('Siguiente', 'Next'), xpDescripcion: '(//android.widget.EditText)[1]', xpPublicar: anyText('Publicar', 'Post') } },
+    xp: { xpSiguiente: anyText('Siguiente', 'Next'), xpDescripcion: '(//android.widget.EditText)[1]', xpPublicar: anyText('Publicar', 'Post', 'Publicar ahora', 'Post now') } },
   { key: 'shorts', name: 'Publicar clip: YouTube Shorts', pkg: 'com.google.android.youtube',
     description: 'Comparte {clip} con YouTube (vídeo vertical corto = Short), pulsa Siguiente, pone {descripcion} como título y pulsa Subir.',
     xp: { xpSiguiente: anyText('Siguiente', 'Next'), xpDescripcion: '(//android.widget.EditText)[1]',
@@ -380,17 +380,17 @@ function warmFlow({ pkg, name, deepLink = '', xpBuscar = '', xpCampo, xpPestana 
 
 export const WARM_PLATFORMS = [
   { key: 'tiktok', name: 'Calentar: TikTok', app: 'TikTok', pkg: 'com.zhiliaoapp.musically',
-    xp: { xpBuscar: anyText('Buscar', 'Search'), xpCampo: '//android.widget.EditText', xpPestana: anyText('Vídeos', 'Videos'),
+    xp: { xpBuscar: anyText('Buscar', 'Search', 'Búsqueda'), xpCampo: '//android.widget.EditText', xpPestana: anyText('Vídeos', 'Videos', 'Vídeo', 'Video'),
       xpPrimero: '', primeroX: '25%', primeroY: '35%' } },
   { key: 'youtube', name: 'Calentar: YouTube Shorts', app: 'YouTube', pkg: 'com.google.android.youtube',
     xp: { deepLink: 'https://www.youtube.com/results?search_query={tema_url}', xpCampo: '', xpPestana: anyText('Shorts'),
       xpPrimero: '', primeroX: '25%', primeroY: '40%' } },
   { key: 'instagram', name: 'Calentar: Instagram Reels', app: 'Instagram', pkg: 'com.instagram.android',
-    xp: { xpBuscar: anyText('Buscar y explorar', 'Search and explore', 'Buscar', 'Search'), xpCampo: '//android.widget.EditText',
+    xp: { xpBuscar: anyText('Buscar y explorar', 'Search and explore', 'Buscar', 'Search', 'Explorar', 'Explore'), xpCampo: '//android.widget.EditText',
       xpPestana: anyText('Reels'), xpPrimero: '', primeroX: '17%', primeroY: '35%' } },
   { key: 'facebook', name: 'Calentar: Facebook', app: 'Facebook', pkg: 'com.facebook.katana',
     xp: { xpBuscar: anyText('Buscar', 'Search', 'Buscar en Facebook', 'Search Facebook'), xpCampo: '//android.widget.EditText',
-      xpPestana: anyText('Reels', 'Vídeos', 'Videos'), xpPrimero: '', primeroX: '25%', primeroY: '40%' } },
+      xpPestana: anyText('Reels', 'Vídeos', 'Videos', 'Video'), xpPrimero: '', primeroX: '25%', primeroY: '40%' } },
 ];
 
 function warmTemplates() {

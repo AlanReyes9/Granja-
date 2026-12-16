@@ -194,6 +194,17 @@ export class Engine extends EventEmitter {
     for (const [k, v] of Object.entries(node.params)) p[k] = typeof v === 'string' ? A.renderTemplate(v, vars) : v;
     const num = (v, d = 0) => (Number.isFinite(Number(v)) && v !== '' ? Number(v) : d);
     const log = (msg, level = 'info') => this.log(ctx.run.id, ctx.serial, level, msg);
+    // Con vídeos reproduciéndose, uiautomator puede no leer la pantalla durante todo el tiempo de espera:
+    // eso cuenta como "no encontrado" (salida 2) en vez de cortar el flujo con error.
+    const waitFor = async (query, timeout) => {
+      try {
+        return await A.waitForNode(device, query, timeout, signal);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        log(`${e.message.split('\n')[0]} (se toma como no encontrado)`, 'warn');
+        return null;
+      }
+    };
 
     switch (node.type) {
       case 'start': return 0;
@@ -263,7 +274,7 @@ export class Engine extends EventEmitter {
       case 'tap_id':
       case 'tap_xpath': {
         const query = node.type === 'tap_id' ? { id: p.id } : node.type === 'tap_xpath' ? { xpath: p.xpath, vars } : { text: p.text, exact: !!p.exact };
-        const found = await A.waitForNode(device, query, num(p.timeout, 5000), signal);
+        const found = await waitFor(query, num(p.timeout, 5000));
         if (!found) { log(`No se encontró "${p.text || p.id || p.xpath}"`, 'warn'); return 1; }
         await A.tap(device, found.cx, found.cy, 3);
         return 0;
@@ -271,12 +282,12 @@ export class Engine extends EventEmitter {
       case 'if_text':
       case 'if_xpath': {
         const query = node.type === 'if_xpath' ? { xpath: p.xpath, vars } : { text: p.text, exact: !!p.exact };
-        const found = await A.waitForNode(device, query, num(p.timeout, 3000), signal);
+        const found = await waitFor(query, num(p.timeout, 3000));
         return found ? 0 : 1;
       }
       case 'read_text': {
         // Breve espera tolerante: con vídeos en pantalla uiautomator falla a ratos.
-        const found = await A.waitForNode(device, p.xpath ? { xpath: p.xpath, vars } : { id: p.id }, num(p.timeout, 2000), signal);
+        const found = await waitFor(p.xpath ? { xpath: p.xpath, vars } : { id: p.id }, num(p.timeout, 2000));
         if (!found) return 1;
         vars[p.var || 'texto'] = found.text || found.desc;
         return 0;

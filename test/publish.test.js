@@ -56,6 +56,7 @@ class ClipPhone {
       return '';
     }
     // ADBKeyBoard (necesario para emojis y acentos, como en el resto de la app).
+    if (cmd === 'settings get secure default_input_method') return 'com.android.adbkeyboard/.AdbIME';
     const b64 = cmd.match(/^am broadcast -a ADB_INPUT_B64 --es msg (\S+)$/);
     if (b64) { if (this.screen === 'post') this.typed += Buffer.from(b64[1], 'base64').toString('utf8'); return 'Broadcasting: Intent\nBroadcast completed: result=0'; }
     const txt = cmd.match(/^input text '(.*)'$/s);
