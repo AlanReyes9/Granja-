@@ -1,0 +1,59 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { TouchRouter } from '../src/main/touchRouter.js';
+import { ScreenStreamer } from '../src/main/stream.js';
+
+function setup({ live = true } = {}) {
+  const sent = [];
+  const cmds = [];
+  let t = 1000;
+  const streamer = { ok: live, touch: (...a) => { if (!streamer.ok) return false; sent.push(a); return true; } };
+  const device = { getScreenSize: async () => ({ width: 1080, height: 2400 }), shell: async (c) => { cmds.push(c); return ''; } };
+  const router = new TouchRouter({ streamer, devices: { get: () => device }, now: () => t });
+  return { router, streamer, sent, cmds, advance: (ms) => { t += ms; } };
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('toque en vivo: va por el canal de control y no por adb', async () => {
+  const { router, sent, cmds } = setup();
+  router.handle('S', 0, 100, 200, 540, 1200);
+  router.handle('S', 1, 100, 200, 540, 1200);
+  await flush();
+  assert.equal(sent.length, 2);
+  assert.equal(cmds.length, 0);
+});
+
+test('sin canal de control: el toque se hace con adb en píxeles de la pantalla', async () => {
+  const { router, cmds } = setup({ live: false });
+  router.handle('S', 0, 270, 600, 540, 1200);
+  router.handle('S', 1, 270, 600, 540, 1200);
+  await flush();
+  assert.deepEqual(cmds, ['input tap 540 1200']);
+});
+
+test('el canal se cae a mitad de un arrastre: se repite entero con input swipe', async () => {
+  const { router, streamer, cmds, advance } = setup();
+  router.handle('S', 0, 270, 1000, 540, 1200);
+  router.handle('S', 2, 270, 800, 540, 1200);
+  streamer.ok = false;
+  advance(300);
+  router.handle('S', 2, 270, 400, 540, 1200);
+  router.handle('S', 1, 270, 300, 540, 1200);
+  await flush();
+  assert.deepEqual(cmds, ['input swipe 540 2000 540 600 300']);
+});
+
+test('canal de control atascado (los toques se acumulan): se da por muerto y se reinicia el vídeo', () => {
+  const streamer = new ScreenStreamer({ adb: { run: async () => '' }, jar: '/no' });
+  const control = { destroyed: false, writable: true, writableLength: 20000, write() { throw new Error('no debería escribir'); }, destroy() {} };
+  const st = { opts: {}, closed: false, retries: 0, control };
+  streamer.streams.set('S', st);
+  streamer.pushed.add('S');
+  const states = [];
+  streamer.on('state', (_s, name) => states.push(name));
+  assert.equal(streamer.touch('S', 0, 1, 1, 10, 10), false);
+  assert.deepEqual(states, ['error']);
+  assert.equal(streamer.pushed.has('S'), false);
+  clearTimeout(st.retryTimer);
+  st.closed = true;
+});

@@ -23,6 +23,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { AiTestRun, AI_MODEL, reportHtml, makeProvider } from './ai/tester.js';
 import { GEMINI_MODEL, listGeminiModels, providerErrorText } from './ai/providers.js';
 import { upgradeWorkflows } from './flowUpgrades.js';
+import { TouchRouter } from './touchRouter.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -158,8 +159,9 @@ streamer.on('packet', (serial, p) => send('stream', { serial, config: p.config, 
 streamer.on('meta', (serial, meta) => emit('streamMeta', { serial, ...meta }));
 streamer.on('state', (serial, stateName, message) => emit('streamState', { serial, state: stateName, message: message || '' }));
 // Toques en tiempo real desde la vista del teléfono (pulsar, mover, soltar): sin esperar respuesta.
+const touches = new TouchRouter({ streamer, devices, onError: (serial, e) => console.warn(`Toque en ${serial}:`, e.message) });
 ipcMain.on('touch', (_e, serial, action, x, y, width, height) => {
-  if (servicesRunning) streamer.touch(String(serial), action | 0, +x, +y, width | 0, height | 0);
+  if (servicesRunning) touches.handle(String(serial), action | 0, +x, +y, width | 0, height | 0);
 });
 
 devices.on('changed', (list) => emit('devices', list));

@@ -7,6 +7,13 @@ export function shellQuote(s) {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
 
+/** El motor USB directo no tiene tiempo límite propio: un comando colgado no debe bloquear el teléfono. */
+function withTimeout(promise, ms = 30000) {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`El teléfono no respondió en ${Math.round(ms / 1000)} s`)), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 export class Device {
   constructor(manager, info) {
     this.manager = manager;
@@ -24,11 +31,11 @@ export class Device {
   }
 
   shell(cmd, opts) {
-    return this.backend ? this.backend.shell(this.serial, cmd) : this.manager.adb.shell(this.serial, cmd, opts);
+    return this.backend ? withTimeout(this.backend.shell(this.serial, cmd), opts?.timeout) : this.manager.adb.shell(this.serial, cmd, opts);
   }
 
   execOut(cmd, opts) {
-    return this.backend ? this.backend.execOut(this.serial, cmd) : this.manager.adb.execOut(this.serial, cmd, opts);
+    return this.backend ? withTimeout(this.backend.execOut(this.serial, cmd), opts?.timeout) : this.manager.adb.execOut(this.serial, cmd, opts);
   }
 
   install(apk) {
@@ -106,6 +113,8 @@ export class DeviceManager extends EventEmitter {
     this.timer = null;
     this.lastError = null;
     this.wifiKnown = new Set(); // direcciones Wi-Fi para reconexión automática
+    this.offlineSince = new Map(); // serial -> desde cuándo está "offline"
+    this.lastReconnect = 0;
   }
 
   start() {
@@ -159,6 +168,18 @@ export class DeviceManager extends EventEmitter {
         changed = true;
         this.emit('disconnected', serial);
       }
+    }
+
+    // Un teléfono que se queda "offline" (cable flojo, adb atascado) no vuelve solo: se pide a adb
+    // que lo reconecte, como mucho una vez por minuto.
+    const now = Date.now();
+    for (const d of this.devices.values()) {
+      if (d.state === 'offline' && !d.backend) { if (!this.offlineSince.has(d.serial)) this.offlineSince.set(d.serial, now); } else this.offlineSince.delete(d.serial);
+    }
+    for (const serial of this.offlineSince.keys()) if (!this.devices.has(serial)) this.offlineSince.delete(serial);
+    if ([...this.offlineSince.values()].some((t) => now - t > 15000) && now - this.lastReconnect > 60000) {
+      this.lastReconnect = now;
+      this.adb.reconnectOffline?.().catch(() => {});
     }
 
     if (settings.autoReconnectWifi) {

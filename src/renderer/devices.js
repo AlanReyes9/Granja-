@@ -418,6 +418,12 @@ export function onStreamState({ serial, state: st }) {
     streamFailed.set(serial, Date.now());
     resetStream(serial);
   }
+  // Parado desde el proceso principal (p. ej. el teléfono se desconectó un momento): se olvida para que
+  // vuelva a arrancar en cuanto el teléfono esté listo, en vez de darlo por activo para siempre.
+  if (st === 'stopped' && streaming.has(serial)) {
+    streaming.delete(serial);
+    resetStream(serial);
+  }
 }
 
 async function refreshShot(serial, force = false) {

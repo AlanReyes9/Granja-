@@ -62,6 +62,11 @@ export class AdbExe {
     return this.run(['-s', serial, 'exec-out', cmd], { ...opts, encoding: 'buffer' });
   }
 
+  /** Pide a adb que vuelva a conectar los teléfonos que se quedaron "offline". */
+  reconnectOffline() {
+    return this.run(['reconnect', 'offline'], { timeout: 15000 });
+  }
+
   connect(address) {
     return this.run(['connect', address], { timeout: 15000 });
   }

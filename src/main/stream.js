@@ -185,7 +185,7 @@ export class ScreenStreamer extends EventEmitter {
       if (st.closed) return;
       // Segundo socket: el de control (toques y teclas en tiempo real). El servidor no empieza a
       // mandar vídeo hasta tenerlo, así que se abre justo después del de vídeo.
-      st.control = await this.connectControl(st);
+      st.control = await this.connectControl(serial, st);
       if (st.closed) return;
       st.retries = 0;
       const parser = new ScrcpyVideoParser();
@@ -200,14 +200,15 @@ export class ScreenStreamer extends EventEmitter {
   }
 
   /** Socket de control. Lo que manda el teléfono por él (portapapeles) se descarta. */
-  connectControl(st) {
+  connectControl(serial, st) {
     return new Promise((resolve, reject) => {
       const s = net.connect({ host: '127.0.0.1', port: st.port });
       const timer = setTimeout(() => { s.destroy(); reject(new Error('No se pudo abrir el control del teléfono')); }, 5000);
       s.once('connect', () => { clearTimeout(timer); s.setNoDelay(true); resolve(s); });
       s.once('error', (e) => { clearTimeout(timer); reject(e); });
       s.on('data', () => {});
-      s.on('close', () => { if (st.control === s) st.control = null; });
+      // Si el control se corta con el vídeo aún abierto, se reinicia todo para no quedarse sin toques.
+      s.on('close', () => { if (st.control === s) { st.control = null; this.retry(serial, st, 'Se cortó el control del teléfono'); } });
     });
   }
 
@@ -222,14 +223,28 @@ export class ScreenStreamer extends EventEmitter {
    * width/height el tamaño del vídeo (el servidor ignora el toque si no coincide con el suyo).
    */
   touch(serial, action, x, y, width, height) {
-    if (!this.hasControl(serial)) return false;
+    if (!this.controlOk(serial)) return false;
     this.streams.get(serial).control.write(touchMessage(action, x, y, width, height));
+    return true;
+  }
+
+  /**
+   * Como hasControl, pero si el teléfono dejó de leer los toques (se acumulan sin enviarse) el canal
+   * se da por muerto: se reinicia el vídeo y quien llama usa adb mientras tanto.
+   */
+  controlOk(serial) {
+    if (!this.hasControl(serial)) return false;
+    const st = this.streams.get(serial);
+    if (st.control.writableLength > 16 * 1024) {
+      this.retry(serial, st, 'El control del teléfono dejó de responder');
+      return false;
+    }
     return true;
   }
 
   /** Tecla (KEYCODE de Android) pulsada y soltada. */
   key(serial, keycode) {
-    if (!this.hasControl(serial)) return false;
+    if (!this.controlOk(serial)) return false;
     const c = this.streams.get(serial).control;
     c.write(keyMessage(0, keycode));
     c.write(keyMessage(1, keycode));
@@ -270,6 +285,8 @@ export class ScreenStreamer extends EventEmitter {
   retry(serial, st, message) {
     if (st.closed || this.streams.get(serial) !== st) return;
     this.cleanup(serial, st);
+    // El servidor se vuelve a copiar al reintentar, por si el teléfono lo borró (reinicio, limpieza).
+    this.pushed.delete(serial);
     st.retries++;
     this.emit('state', serial, 'error', message);
     // Si falla muchas veces seguidas se deja de intentar: la interfaz vuelve a las capturas.
