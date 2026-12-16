@@ -56,6 +56,9 @@ test('coordenadas en % y px', () => {
   assert.equal(resolveCoord('50%', 1080), 540);
   assert.equal(resolveCoord('300', 1080), 300);
   assert.throws(() => resolveCoord('abc', 1080));
+  assert.equal(resolveCoord('540px', 1080), 540);
+  assert.equal(resolveCoord(' 33,5 % ', 1000), 335);
+  assert.throws(() => resolveCoord('', 1080));
 });
 
 // El texto lo interpreta el sh de Android; en Windows se usa el sh de Git para Windows.

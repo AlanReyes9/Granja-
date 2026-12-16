@@ -33,10 +33,15 @@ export function renderTemplate(text, vars) {
 
 /** Convierte "50%" o "540" a píxeles según el tamaño de pantalla. */
 export function resolveCoord(value, total) {
-  const v = String(value).trim();
-  if (v.endsWith('%')) return Math.round((parseFloat(v) / 100) * total);
+  // Se aceptan también "540px", "540 px", "33,5%" o "33.5 %".
+  const v = String(value).trim().toLowerCase().replace(/\s+/g, '').replace(/px$/, '').replace(',', '.');
+  if (v.endsWith('%')) {
+    const pct = Number(v.slice(0, -1));
+    if (!Number.isFinite(pct)) throw new Error(`Coordenada inválida: "${value}" (usa un número de píxeles, como 540, o un porcentaje, como 50%)`);
+    return Math.round((pct / 100) * total);
+  }
   const num = Number(v);
-  if (!Number.isFinite(num)) throw new Error(`Coordenada inválida: ${value}`);
+  if (v === '' || !Number.isFinite(num)) throw new Error(`Coordenada inválida: "${value}" (usa un número de píxeles, como 540, o un porcentaje, como 50%)`);
   return Math.round(num);
 }
 
