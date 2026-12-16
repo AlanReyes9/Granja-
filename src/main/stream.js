@@ -69,6 +69,36 @@ export class ScrcpyVideoParser extends EventEmitter {
   }
 }
 
+// Mensajes de control de scrcpy 3.1 (ControlMessageReader.java).
+const POINTER_FINGER = -2n; // "dedo genérico"
+
+/** TYPE_INJECT_TOUCH_EVENT: 32 bytes. */
+export function touchMessage(action, x, y, width, height) {
+  const b = Buffer.alloc(32);
+  b.writeUInt8(2, 0);
+  b.writeUInt8(action, 1);
+  b.writeBigInt64BE(POINTER_FINGER, 2);
+  b.writeInt32BE(Math.round(x), 10);
+  b.writeInt32BE(Math.round(y), 14);
+  b.writeUInt16BE(width, 18);
+  b.writeUInt16BE(height, 20);
+  b.writeUInt16BE(action === 1 ? 0 : 0xffff, 22); // presión: 1.0 al tocar, 0 al soltar
+  b.writeInt32BE(0, 24); // botón de la acción (ratón): ninguno
+  b.writeInt32BE(0, 28); // botones pulsados: ninguno
+  return b;
+}
+
+/** TYPE_INJECT_KEYCODE: 14 bytes. action: 0 = pulsar, 1 = soltar. */
+export function keyMessage(action, keycode) {
+  const b = Buffer.alloc(14);
+  b.writeUInt8(0, 0);
+  b.writeUInt8(action, 1);
+  b.writeInt32BE(keycode, 2);
+  b.writeInt32BE(0, 6); // repeticiones
+  b.writeInt32BE(0, 10); // meta (mayúsculas, etc.)
+  return b;
+}
+
 const freePort = () => new Promise((resolve, reject) => {
   const srv = net.createServer();
   srv.unref();
@@ -121,9 +151,10 @@ export class ScreenStreamer extends EventEmitter {
   cleanup(serial, st) {
     clearTimeout(st.retryTimer);
     st.socket?.destroy();
+    st.control?.destroy();
     st.proc?.kill();
     if (st.port) this.adb.run(['-s', serial, 'forward', '--remove', `tcp:${st.port}`], { timeout: 5000 }).catch(() => {});
-    Object.assign(st, { socket: null, proc: null, port: null });
+    Object.assign(st, { socket: null, control: null, proc: null, port: null });
   }
 
   async run(serial, st) {
@@ -140,7 +171,7 @@ export class ScreenStreamer extends EventEmitter {
       await this.adb.run(['-s', serial, 'forward', `tcp:${st.port}`, `localabstract:scrcpy_${scid}`], { timeout: 10000 });
       const { maxSize, bitRate, maxFps } = st.opts;
       const args = [`CLASSPATH=${REMOTE_JAR}`, 'app_process', '/', 'com.genymobile.scrcpy.Server', SCRCPY_VERSION,
-        `scid=${scid}`, 'log_level=warn', 'tunnel_forward=true', 'audio=false', 'control=false', 'cleanup=true',
+        `scid=${scid}`, 'log_level=warn', 'tunnel_forward=true', 'audio=false', 'control=true', 'cleanup=true',
         'send_device_meta=false', `max_size=${maxSize}`, `video_bit_rate=${bitRate}`, `max_fps=${maxFps}`,
         // Un fotograma completo cada segundo (por defecto, cada 10): si la interfaz descarta fotogramas
         // para no acumular retraso, se recupera en menos de un segundo en vez de quedarse congelada.
@@ -152,6 +183,10 @@ export class ScreenStreamer extends EventEmitter {
       st.proc.on('exit', () => { if (!st.closed && !st.socket) st.lastError = stderr.trim(); });
       st.socket = await this.connect(st);
       if (st.closed) return;
+      // Segundo socket: el de control (toques y teclas en tiempo real). El servidor no empieza a
+      // mandar vídeo hasta tenerlo, así que se abre justo después del de vídeo.
+      st.control = await this.connectControl(st);
+      if (st.closed) return;
       st.retries = 0;
       const parser = new ScrcpyVideoParser();
       parser.on('meta', (m) => { this.emit('meta', serial, m); this.emit('state', serial, 'live'); });
@@ -162,6 +197,43 @@ export class ScreenStreamer extends EventEmitter {
     } catch (e) {
       this.retry(serial, st, st.lastError || e.message);
     }
+  }
+
+  /** Socket de control. Lo que manda el teléfono por él (portapapeles) se descarta. */
+  connectControl(st) {
+    return new Promise((resolve, reject) => {
+      const s = net.connect({ host: '127.0.0.1', port: st.port });
+      const timer = setTimeout(() => { s.destroy(); reject(new Error('No se pudo abrir el control del teléfono')); }, 5000);
+      s.once('connect', () => { clearTimeout(timer); s.setNoDelay(true); resolve(s); });
+      s.once('error', (e) => { clearTimeout(timer); reject(e); });
+      s.on('data', () => {});
+      s.on('close', () => { if (st.control === s) st.control = null; });
+    });
+  }
+
+  /** ¿Se puede controlar este teléfono por el canal de vídeo (toques en tiempo real)? */
+  hasControl(serial) {
+    const c = this.streams.get(serial)?.control;
+    return !!c && !c.destroyed && c.writable;
+  }
+
+  /**
+   * Toque en tiempo real. action: 0 = pulsar, 1 = soltar, 2 = mover. x, y en píxeles del vídeo y
+   * width/height el tamaño del vídeo (el servidor ignora el toque si no coincide con el suyo).
+   */
+  touch(serial, action, x, y, width, height) {
+    if (!this.hasControl(serial)) return false;
+    this.streams.get(serial).control.write(touchMessage(action, x, y, width, height));
+    return true;
+  }
+
+  /** Tecla (KEYCODE de Android) pulsada y soltada. */
+  key(serial, keycode) {
+    if (!this.hasControl(serial)) return false;
+    const c = this.streams.get(serial).control;
+    c.write(keyMessage(0, keycode));
+    c.write(keyMessage(1, keycode));
+    return true;
   }
 
   /**

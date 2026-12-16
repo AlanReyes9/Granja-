@@ -49,6 +49,7 @@ test('ScreenStreamer: conecta por adb forward, reinicia con otros ajustes sin "p
   const { ScreenStreamer } = await import('../src/main/stream.js');
   const servers = [];
   const calls = [];
+  const controlBytes = [];
   const adb = {
     push: async () => {},
     run: async (args) => {
@@ -56,12 +57,17 @@ test('ScreenStreamer: conecta por adb forward, reinicia con otros ajustes sin "p
       if (args[2] === 'forward' && args[3] !== '--remove') {
         // Servidor scrcpy simulado en el puerto del forward.
         const port = Number(args[3].split(':')[1]);
+        // Como el servidor real: 1.º socket = vídeo (byte de prueba al aceptar), 2.º = control; el
+        // vídeo (códec y configuración) solo empieza cuando ya están los dos.
+        let video = null;
         const srv = net.createServer((sock) => {
+          sock.on('error', () => {});
+          if (!video) { video = sock; sock.write(Buffer.from([0])); return; }
+          sock.on('data', (d) => { controlBytes.push(d); });
           const meta = Buffer.alloc(12); meta.write('h264', 0, 'latin1'); meta.writeUInt32BE(720, 4); meta.writeUInt32BE(1500, 8);
           const cfg = Buffer.from([0, 0, 0, 1, 0x67, 0x42]);
           const head = Buffer.alloc(12); head.writeUInt32BE(0x80000000, 0); head.writeUInt32BE(cfg.length, 8);
-          sock.write(Buffer.concat([Buffer.from([0]), meta, head, cfg]));
-          sock.on('error', () => {});
+          video.write(Buffer.concat([meta, head, cfg]));
         });
         await new Promise((r) => srv.listen(port, '127.0.0.1', r));
         servers.push(srv);
@@ -82,6 +88,18 @@ test('ScreenStreamer: conecta por adb forward, reinicia con otros ajustes sin "p
   await until(() => packets.length === 1);
   assert.equal(packets[0].config, true);
   assert.ok(calls.some((c) => /^-s S1 forward tcp:\d+ localabstract:scrcpy_[0-9a-f]{8}$/.test(c)));
+
+  // Control en tiempo real: toque (32 bytes) y tecla pulsada+soltada (2 × 14 bytes) por el 2.º socket.
+  assert.equal(st.touch('S1', 0, 100.4, 200.6, 720, 1500), true);
+  assert.equal(st.key('S1', 4), true);
+  assert.equal(st.touch('OTRO', 0, 1, 1, 720, 1500), false, 'sin vídeo no hay control');
+  await until(() => Buffer.concat(controlBytes).length >= 60);
+  const msg = Buffer.concat(controlBytes);
+  assert.equal(msg.length, 60);
+  assert.deepEqual([msg[0], msg[1], msg.readBigInt64BE(2), msg.readInt32BE(10), msg.readInt32BE(14), msg.readUInt16BE(18), msg.readUInt16BE(20), msg.readUInt16BE(22)],
+    [2, 0, -2n, 100, 201, 720, 1500, 0xffff]);
+  assert.deepEqual([msg[32], msg[33], msg.readInt32BE(34), msg[46], msg[47], msg.readInt32BE(48)], [0, 0, 4, 0, 1, 4]);
+
   await st.start('S1', { maxSize: 1080 });
   await until(() => packets.length === 2);
   assert.equal(packets.length, 2, 'tras reiniciar llega la configuración del nuevo servidor');
